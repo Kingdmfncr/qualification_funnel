@@ -17,4 +17,18 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 
+## Configuration (secrets)
+
+Le webhook Make n'est plus codé en dur dans le repo. Ajouter dans `.streamlit/secrets.toml` (local) ou dans Streamlit Cloud > Manage app > Secrets :
+
+```toml
+MAKE_WEBHOOK_URL = "https://hook.eu1.make.com/..."
+```
+
+Sans ce secret, le diagnostic fonctionne normalement mais aucune notification n'est envoyée à Make.
+
+## Anti-spam
+
+Champ honeypot invisible (« Votre site web », doit rester vide) + délai minimal de 3s entre l'affichage du formulaire et la soumission. Une soumission suspecte est silencieusement ignorée, sans message d'erreur donné au bot.
+
 Construit avec l'IA — Gisèle Metouck.

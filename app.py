@@ -2,11 +2,16 @@
 from __future__ import annotations
 
 import os
+import re
+import time
 from datetime import datetime
 
 import pandas as pd
 import requests
 import streamlit as st
+
+EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+MIN_SECONDS_BEFORE_SUBMIT = 3  # anti-bot : un humain ne remplit pas 5 questions en moins de 3s
 
 # ── Design System (surface "paper" claire — DA Sovereign Career) ──────────────
 INK    = "#2C2621"
@@ -22,7 +27,13 @@ PLAYBOOKS_URL       = "https://github.com/Kingdmfncr"                   # TODO G
 
 # Webhook Make : reçoit chaque soumission, envoie l'email automatique (lien Stripe) si qualifié.
 # Scénario Make "Qualification Funnel -> Email Audit Flash" (id 6914937).
-MAKE_WEBHOOK_URL = "https://hook.eu1.make.com/v6766tq8aexeo48d3w8ia4dh5v3jwgk1"
+# Lu depuis st.secrets (Streamlit Cloud > Manage app > Secrets), jamais en clair dans le repo public.
+# st.secrets.get() leve StreamlitSecretNotFoundError (pas juste KeyError) quand aucun
+# secrets.toml n'existe du tout, d'ou le try/except plutot qu'un simple .get() avec defaut.
+try:
+    MAKE_WEBHOOK_URL = st.secrets.get("MAKE_WEBHOOK_URL", "")
+except Exception:
+    MAKE_WEBHOOK_URL = ""
 
 DATA_DIR = os.path.join(os.path.dirname(__file__), "data")
 LEADS_CSV = os.path.join(DATA_DIR, "leads.csv")
@@ -42,6 +53,7 @@ st.markdown(f"""
     border-radius: 10px; padding: 24px; margin: 16px 0;
   }}
   .result-box.declined {{ border-left-color: {DANGER}; }}
+  .st-key-hp {{ position: absolute; left: -9999px; height: 0; overflow: hidden; }}
 </style>
 """, unsafe_allow_html=True)
 
@@ -60,6 +72,8 @@ def save_lead(row: dict) -> None:
 
 def notify_make(row: dict) -> None:
     """Webhook fire-and-forget : une panne de Make ne doit jamais bloquer le diagnostic affiché."""
+    if not MAKE_WEBHOOK_URL:
+        return
     try:
         requests.post(MAKE_WEBHOOK_URL, json=row, timeout=5)
     except Exception:
@@ -99,6 +113,8 @@ st.caption("5 questions, 2 minutes — pour savoir si on peut vraiment vous aide
 
 if "result" not in st.session_state:
     st.session_state.result = None
+if "form_loaded_at" not in st.session_state:
+    st.session_state.form_loaded_at = time.time()
 
 with st.form("diagnostic"):
     defi = st.radio(
@@ -124,12 +140,17 @@ with st.form("diagnostic"):
     )
     contexte = st.text_area("5. Résumez en 2 phrases votre objectif principal ou votre blocage actuel.", height=80)
     email = st.text_input("Votre email (pour vous recontacter)")
+    with st.container(key="hp"):
+        site_web = st.text_input("Votre site web", autocomplete="off")
 
     submitted = st.form_submit_button("Obtenir mon diagnostic")
 
 if submitted:
-    if not email.strip():
-        st.error("L'email est nécessaire pour vous transmettre le diagnostic.")
+    is_bot = bool(site_web.strip()) or (time.time() - st.session_state.form_loaded_at) < MIN_SECONDS_BEFORE_SUBMIT
+    if is_bot:
+        st.session_state.result = None
+    elif not EMAIL_RE.match(email.strip()):
+        st.error("Merci d'indiquer une adresse email valide pour recevoir votre diagnostic.")
     else:
         qualified = BUDGET_SCORE[budget] >= 1 and URGENCY_SCORE[urgence] >= 1
         synthese = synthesize_with_claude(api_key, contexte, defi, stade) if api_key and contexte.strip() else None
